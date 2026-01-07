@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Fuel & Driver Mileage Tracker</title>
+
+<style>
+body { font-family: Arial, sans-serif; background:#f4f6f8; padding:20px; }
+h1,h2 { text-align:center; }
+.card {
+  background:#fff; padding:20px; margin-bottom:20px;
+  border-radius:10px; box-shadow:0 4px 10px rgba(0,0,0,.1);
+}
+label { display:block; margin-top:10px; font-weight:bold; }
+input, select, button {
+  width:100%; padding:10px; margin-top:5px;
+  border-radius:6px; border:1px solid #ccc;
+}
+button {
+  background:#0d6efd; color:#fff;
+  font-size:16px; margin-top:15px; cursor:pointer;
+}
+button:hover { background:#0b5ed7; }
+table { width:100%; border-collapse:collapse; margin-top:15px; }
+th,td { border:1px solid #ddd; padding:8px; text-align:center; }
+th { background:#0d6efd; color:#fff; }
+.actions button { width:auto; margin:2px; }
+</style>
+</head>
+
+<body>
+
+<h1>Hall Vehicle Log</h1>
+
+<div class="card">
+<h2>Add / Edit Record</h2>
+
+<label>Vehicle ID / Plate</label>
+<input id="vehicle">
+
+<label>Driver Name</label>
+<input id="driver">
+
+<label>Odometer Start (km)</label>
+<input type="number" id="odoStart">
+
+<label>Odometer End (km)</label>
+<input type="number" id="odoEnd">
+
+<label>Fuel Purchased (Liters) — optional</label>
+<input type="number" id="fuel" value="0">
+
+<label>Fuel Cost ($) — optional</label>
+<input type="number" id="cost" value="0">
+
+<button id="saveBtn" onclick="addRecord()">Save Record</button>
+</div>
+
+<div class="card">
+<h2>Filters & Export</h2>
+
+<label>Select Month</label>
+<select id="monthFilter" onchange="loadData()">
+<option value="">All Months</option>
+<option value="0">January</option><option value="1">February</option>
+<option value="2">March</option><option value="3">April</option>
+<option value="4">May</option><option value="5">June</option>
+<option value="6">July</option><option value="7">August</option>
+<option value="8">September</option><option value="9">October</option>
+<option value="10">November</option><option value="11">December</option>
+</select>
+
+<button onclick="exportExcel()">Export to Excel</button>
+<button onclick="exportPDF()">Export to PDF</button>
+</div>
+
+<div class="card">
+<h2>Monthly Summary</h2>
+
+<table>
+<thead>
+<tr>
+<th>Vehicle</th><th>Driver</th><th>Total KM</th>
+<th>Total Fuel (L)</th><th>Total Cost ($)</th>
+<th>km/L</th><th>$/km</th>
+</tr>
+</thead>
+<tbody id="summaryBody"></tbody>
+<tfoot>
+<tr style="font-weight:bold;background:#eef">
+<td colspan="2">OVERALL TOTAL</td>
+<td id="overallKM">0</td>
+<td id="overallFuel">0</td>
+<td id="overallCost">0</td>
+<td id="overallEff">—</td>
+<td id="overallCostKm">—</td>
+</tr>
+</tfoot>
+</table>
+</div>
+
+<div class="card">
+<h2>All Records</h2>
+
+<table>
+<thead>
+<tr>
+<th>Date (JM)</th><th>Vehicle</th><th>Driver</th>
+<th>KM</th><th>Fuel (L)</th><th>Cost ($)</th>
+<th>km/L</th><th>$/km</th><th>Actions</th>
+</tr>
+</thead>
+<tbody id="recordsBody"></tbody>
+</table>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<script>
+const TZ = 'America/Jamaica';
+const vehicleInput = document.getElementById('vehicle');
+const driverInput = document.getElementById('driver');
+const odoStart = document.getElementById('odoStart');
+const odoEnd = document.getElementById('odoEnd');
+const fuelInput = document.getElementById('fuel');
+const costInput = document.getElementById('cost');
+const recordsBody = document.getElementById('recordsBody');
+const summaryBody = document.getElementById('summaryBody');
+const monthFilter = document.getElementById('monthFilter');
+const saveBtn = document.getElementById('saveBtn');
+
+let editId = null;
+
+function jmNow(){
+  return new Date(new Date().toLocaleString('en-US',{ timeZone: TZ }));
+}
+
+function addRecord(){
+  const vehicle = vehicleInput.value.trim();
+  const driver = driverInput.value.trim();
+  const s = +odoStart.value;
+  const e = +odoEnd.value;
+  const f = +fuelInput.value || 0;
+  const cost = +costInput.value || 0;
+
+  if(!vehicle || !driver || e <= s){
+    alert('Check vehicle, driver, and odometer values.');
+    return;
+  }
+  if(f < 0 || cost < 0){
+    alert('Fuel and cost cannot be negative.');
+    return;
+  }
+
+  const km = e - s;
+  const d = jmNow();
+
+  const rec = {
+    id: editId ?? Date.now(),
+    vehicle, driver,
+    odoStart: s, odoEnd: e,
+    km, fuel: f, cost,
+    eff: f > 0 ? (km / f).toFixed(2) : '—',
+    costPerKm: km > 0 ? (cost / km).toFixed(2) : '—',
+    month: d.getMonth(),
+    date: d.toLocaleString()
+  };
+
+  let data = JSON.parse(localStorage.getItem('records') || '[]');
+
+  if(editId){
+    const i = data.findIndex(r => r.id === editId);
+    data[i] = rec;
+    editId = null;
+    saveBtn.innerText = 'Save Record';
+  } else {
+    data.push(rec);
+  }
+
+  localStorage.setItem('records', JSON.stringify(data));
+  clearForm();
+  loadData();
+}
+
+function clearForm(){
+  vehicleInput.value = '';
+  driverInput.value = '';
+  odoStart.value = '';
+  odoEnd.value = '';
+  fuelInput.value = 0;
+  costInput.value = 0;
+}
+
+function loadData(){
+  const month = monthFilter.value;
+  const data = JSON.parse(localStorage.getItem('records') || '[]')
+    .filter(r => month === '' || r.month == month);
+
+  recordsBody.innerHTML = '';
+  summaryBody.innerHTML = '';
+
+  let totals = {};
+  let totalKM = 0, totalFuel = 0, totalCost = 0;
+
+  data.forEach(r => {
+    recordsBody.innerHTML += `
+    <tr>
+      <td>${r.date}</td>
+      <td>${r.vehicle}</td>
+      <td>${r.driver}</td>
+      <td>${r.km}</td>
+      <td>${r.fuel}</td>
+      <td>${r.cost.toFixed(2)}</td>
+      <td>${r.eff}</td>
+      <td>${r.costPerKm}</td>
+      <td class="actions">
+        <button onclick="editRecord(${r.id})">Edit</button>
+        <button onclick="deleteRecord(${r.id})">Delete</button>
+      </td>
+    </tr>`;
+
+    const key = r.vehicle + r.driver;
+    if(!totals[key]) totals[key] = { vehicle:r.vehicle, driver:r.driver, km:0, fuel:0, cost:0 };
+    totals[key].km += r.km;
+    totals[key].fuel += r.fuel;
+    totals[key].cost += r.cost;
+
+    totalKM += r.km;
+    totalFuel += r.fuel;
+    totalCost += r.cost;
+  });
+
+  Object.values(totals).forEach(s => {
+    summaryBody.innerHTML += `
+    <tr>
+      <td>${s.vehicle}</td>
+      <td>${s.driver}</td>
+      <td>${s.km.toFixed(2)}</td>
+      <td>${s.fuel.toFixed(2)}</td>
+      <td>${s.cost.toFixed(2)}</td>
+      <td>${s.fuel > 0 ? (s.km/s.fuel).toFixed(2) : '—'}</td>
+      <td>${s.km > 0 ? (s.cost/s.km).toFixed(2) : '—'}</td>
+    </tr>`;
+  });
+
+  overallKM.textContent = totalKM.toFixed(2);
+  overallFuel.textContent = totalFuel.toFixed(2);
+  overallCost.textContent = totalCost.toFixed(2);
+  overallEff.textContent = totalFuel > 0 ? (totalKM/totalFuel).toFixed(2) : '—';
+  overallCostKm.textContent = totalKM > 0 ? (totalCost/totalKM).toFixed(2) : '—';
+}
+
+function editRecord(id){
+  const data = JSON.parse(localStorage.getItem('records') || '[]');
+  const r = data.find(x => x.id === id);
+
+  vehicleInput.value = r.vehicle;
+  driverInput.value = r.driver;
+  odoStart.value = r.odoStart;
+  odoEnd.value = r.odoEnd;
+  fuelInput.value = r.fuel;
+  costInput.value = r.cost;
+
+  editId = id;
+  saveBtn.innerText = 'Update Record';
+}
+
+function deleteRecord(id){
+  if(!confirm('Delete this record?')) return;
+  let data = JSON.parse(localStorage.getItem('records') || '[]');
+  data = data.filter(r => r.id !== id);
+  localStorage.setItem('records', JSON.stringify(data));
+  loadData();
+}
+
+function exportExcel(){
+  const month = monthFilter.value;
+  const data = JSON.parse(localStorage.getItem('records') || '[]')
+    .filter(r => month === '' || r.month == month);
+  const ws = XLSX.utils.json_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Fuel Records');
+  XLSX.writeFile(wb, 'fuel_records.xlsx');
+}
+
+function exportPDF(){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+  doc.text('Fuel & Mileage Report', 10, 10);
+  let y = 20;
+
+  const month = monthFilter.value;
+  const data = JSON.parse(localStorage.getItem('records') || '[]')
+    .filter(r => month === '' || r.month == month);
+
+  data.forEach(r => {
+    doc.text(`Date: ${r.date}`, 10, y); y+=6;
+    doc.text(`Vehicle: ${r.vehicle} | Driver: ${r.driver}`, 10, y); y+=6;
+    doc.text(`KM: ${r.km} | Fuel: ${r.fuel}L | km/L: ${r.eff}`, 10, y); y+=10;
+    if(y > 270){ doc.addPage(); y = 20; }
+  });
+
+  doc.save('fuel_report.pdf');
+}
+
+loadData();
+</script>
+
+</body>
+</html>
